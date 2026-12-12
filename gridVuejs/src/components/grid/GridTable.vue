@@ -1,6 +1,10 @@
 <script setup lang="ts">
+<<<<<<< HEAD
 import '@/assets/style.css'
 import { computed, ref, type PropType, onMounted, onBeforeUnmount, defineComponent, h } from 'vue'
+=======
+import { computed, ref, type PropType, onMounted, onBeforeUnmount, h, watch } from 'vue'
+>>>>>>> master
 import {
   SortDirection,
   type DisplayItem,
@@ -9,8 +13,10 @@ import {
   type GroupItem,
   type GroupState,
   type IdTextDto,
+  type PageChangeEvent,
   type PageState,
   type RowItem,
+  type RowKey,
   type SortState,
 } from './index.types'
 import { formatDateDynamic, ISO_DATE } from '.'
@@ -19,19 +25,19 @@ import dropDownlistTemplate from './templates/dropDownlistTemplate.vue'
 import textFilterTemplate from './templates/textFilterTemplate.vue'
 
 // Emits
-const emits = defineEmits([
-  'selectedRows',
-  'sortChange',
-  'filterChange',
-  'groupChange',
-  'pageChange',
-])
+const emits = defineEmits<{
+  selectedRows: [rows: Record<string, any>[]]
+  sortChange: [sort: SortState[]]
+  filterChange: [filters: FilterState[]]
+  groupChange: [groups: GroupState[]]
+  pageChange: [event: PageChangeEvent]
+}>()
 
 // Props
 const props = defineProps({
   columns: {
-    type: Array<GridColumns>,
-    defualt: () => [],
+    type: Array as PropType<GridColumns[]>,
+    default: () => [],
   },
   dataItems: {
     type: Array as PropType<Record<string, any>[]>,
@@ -61,7 +67,26 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
+  pageSizes: {
+    type: Array as PropType<number[]>,
+    default: () => [10, 20, 50, 100],
+  },
+  // Total number of rows on the server. When set, dataItems is treated as the current page only.
+  total: {
+    type: Number,
+    required: false,
+  },
 })
+
+// Two-way bindings: v-model:sort, v-model:filters, v-model:groups, v-model:page,
+// v-model:page-size and v-model:selection. A model the parent doesn't bind keeps working as
+// internal state, so existing code behaves as before.
+const sortState = defineModel<SortState[]>('sort', { default: () => [] })
+const filterState = defineModel<FilterState[]>('filters', { default: () => [] })
+const groupeState = defineModel<GroupState[]>('groups', { default: () => [] })
+const selectedPage = defineModel<number>('page', { default: 1 })
+const pageSizeModel = defineModel<number>('pageSize')
+const selection = defineModel<RowKey[]>('selection', { default: () => [] })
 
 // Data
 const dateFilterTemplateSlot = 'dateFilter'
@@ -70,33 +95,18 @@ const textFilterTemplateSlot = 'textFilter'
 const defaultSelection = 'All'
 const gridMargin = 16
 const maxVisiblePageNumber = 3
-const currentSelection = ref<Record<string, any>[]>([])
 const localColumns = ref<GridColumns[]>([])
-const sortState = ref<SortState[]>([])
-const filterState = ref<FilterState[]>([])
-const groupeState = ref<GroupState[]>([])
-const pageSizes = [
-  { text: 10, value: 10 },
-  { text: 20, value: 20 },
-  { text: 50, value: 50 },
-  { text: 100, value: 100 },
-]
 const isDragging = ref(false)
 const isDragOver = ref(false)
-const disablePrevPage = ref(false)
-const disableNextPage = ref(false)
-const disableFirstPage = ref(false)
-const disableLastPage = ref(false)
 const draggedColTitle = ref('')
 const openMenuField = ref<string | null>(null)
 const dragX = ref(0)
 const dragY = ref(0)
-const pageSize = ref(pageSizes[0]?.value as number)
-const selectedPage = ref(1)
-const pageState = ref<PageState>({ skip: 0, take: pageSize.value })
 const transparentImg = new Image()
-const isGrouped = computed(() => groupeState.value.length > 0)
 const collapsedGroups = ref<Set<string>>(new Set())
+// Selected rows, kept so selectedRows can still report them once they leave dataItems
+// (for example after moving to another page with server paging).
+const knownRows = new Map<RowKey, Record<string, any>>()
 transparentImg.src =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
@@ -106,7 +116,18 @@ const visibleColumns = computed(() => {
   return columns.filter((x) => !x.hidden)
 })
 
-const localDataItem = computed(() => {
+const isServerPaging = computed(() => props.total != null)
+
+const isGrouped = computed(() => props.groupable && groupeState.value.length > 0)
+
+const currentPageSize = computed(() => pageSizeModel.value ?? props.pageSizes[0] ?? 10)
+
+const pageSizeOptions = computed(() =>
+  [...new Set([...props.pageSizes, currentPageSize.value])].sort((a, b) => a - b),
+)
+
+// Filtered and sorted rows, before paging
+const processedRows = computed(() => {
   let data: Record<string, any>[] = props.dataItems
 
   // Filter
@@ -133,33 +154,43 @@ const localDataItem = computed(() => {
     })
   }
 
-  // Group
-  if (groupeState.value.length > 0 && props.groupable) {
-    const fields = groupeState.value.map((g) => g.field)
-
-    const ordered = groupData(data, fields)
-      .filter((i): i is RowItem => i.type === 'row')
-      .map((i) => i.row)
-
-    const pageRows = ordered.slice(pageState.value.skip, pageState.value.take)
-    const result = groupData(pageRows, fields)
-    return result
-  }
-
-  data = data.slice(pageState.value.skip, pageState.value.take)
-
   return data
 })
 
-const groupedItems = computed(() => localDataItem.value as DisplayItem[])
+// All rows in the order they are displayed, across pages (grouped rows come group by group)
+const orderedRows = computed(() => {
+  if (!isGrouped.value) return processedRows.value
 
-const pageCount = computed(() => {
-  if (filterState.value.length > 0 && props.filterable && props.isClientFilter) {
-    return Math.ceil(localDataItem.value.length / pageSize.value)
-  } else {
-    return Math.ceil(props.dataItems.length / pageSize.value)
-  }
+  const fields = groupeState.value.map((g) => g.field)
+  return groupData(processedRows.value, fields)
+    .filter((i): i is RowItem => i.type === 'row')
+    .map((i) => i.row)
 })
+
+const pageRows = computed(() => {
+  // With server paging, dataItems already is the current page
+  if (isServerPaging.value) return orderedRows.value
+
+  const { skip, take } = pageStateFor(selectedPage.value, currentPageSize.value)
+  return orderedRows.value.slice(skip, take)
+})
+
+const groupedItems = computed(() =>
+  groupData(
+    pageRows.value,
+    groupeState.value.map((g) => g.field),
+  ),
+)
+
+const totalRows = computed(() =>
+  isServerPaging.value ? (props.total as number) : processedRows.value.length,
+)
+
+const pageCount = computed(() => Math.ceil(totalRows.value / currentPageSize.value))
+
+const isFirstPage = computed(() => selectedPage.value <= 1)
+
+const isLastPage = computed(() => selectedPage.value >= pageCount.value)
 
 const visiblePages = computed(() => {
   let rangeArray = Array.from({ length: pageCount.value }, (_, i) => i + 1)
@@ -169,6 +200,8 @@ const visiblePages = computed(() => {
   pages = rangeArray.slice(start, end)
   return pages
 })
+
+const selectedKeys = computed(() => new Set(selection.value))
 
 // Methods
 const calcHeight = (): string => {
@@ -199,16 +232,7 @@ const closeMenu = () => (openMenuField.value = null)
 
 const isGroupItem = (item: DisplayItem): item is GroupItem => item.type === 'group'
 
-const computeTotalRows = (): string => {
-  if (filterState.value.length > 0 && props.filterable && props.isClientFilter) {
-    const rowsCount = localDataItem.value.filter(
-      (item: Record<string, any>) => item.type !== 'group',
-    ).length
-    return rowsCount + ' total rows'
-  } else {
-    return props.dataItems.length + ' total rows'
-  }
-}
+const computeTotalRows = (): string => totalRows.value + ' total rows'
 
 const displayCell = (col: GridColumns, row: any): string => {
   const value = row[col.field]
@@ -241,23 +265,28 @@ const FilterCellRenderer = (col: GridColumns) => {
   return h(cell, props)
 }
 
+const rowKey = (row: Record<string, any>): RowKey => row[props.rowId]
+
 const selectedRowClass = (dataItem: Record<string, any>): string => {
-  const index = currentSelection.value.findIndex((x) => x[props.rowId] == dataItem[props.rowId])
-  if (index != -1) {
-    return 'selectedRow'
+  return selectedKeys.value.has(rowKey(dataItem)) ? 'selectedRow' : ''
+}
+
+const computeSelection = (): string => {
+  if (selection.value.length == 1) {
+    return '1 selected row'
+  }
+
+  if (selection.value.length > 1) {
+    return selection.value.length + ' selected rows'
   }
   return ''
 }
 
-const computeSelection = (): string => {
-  if (currentSelection.value.length == 1) {
-    return '1 selected row'
-  }
-
-  if (currentSelection.value.length > 1) {
-    return currentSelection.value.length + ' selected rows'
-  }
-  return ''
+const rowsForKeys = (keys: RowKey[]): Record<string, any>[] => {
+  const rowsByKey = new Map(props.dataItems.map((row) => [rowKey(row), row]))
+  return keys
+    .map((key) => rowsByKey.get(key) ?? knownRows.get(key))
+    .filter((row): row is Record<string, any> => row !== undefined)
 }
 
 const getDirectionClass = (field: string): string => {
@@ -374,74 +403,81 @@ const getTextFilterProps = (col: GridColumns) => ({
   },
 })
 
-const selectionChange = (event: PointerEvent, dataItem: Record<string, any>) => {
-  const index = currentSelection.value.findIndex((x) => x[props.rowId] == dataItem[props.rowId])
+// Models are always replaced, never mutated in place: a bound v-model must emit an update to
+// change the parent's value. Events carry the new value directly, because a bound model only
+// reflects it after the parent re-renders.
+
+const selectionChange = (event: MouseEvent, dataItem: Record<string, any>) => {
+  const key = rowKey(dataItem)
+  const current = selection.value
+  const isSelected = selectedKeys.value.has(key)
+  let next = current
+
   if (event.ctrlKey) {
-    if (index == -1) {
-      currentSelection.value.push(dataItem)
-    } else {
-      currentSelection.value = currentSelection.value.filter(
-        (x) => x[props.rowId] != dataItem[props.rowId],
-      )
+    next = isSelected ? current.filter((k) => k !== key) : [...current, key]
+  } else if (event.shiftKey) {
+    if (current.length == 1 && !isSelected) {
+      // Select every row between the selected row and this one, in the order they are shown
+      const order = orderedRows.value
+      const from = order.findIndex((row) => rowKey(row) === current[0])
+      const to = order.findIndex((row) => rowKey(row) === key)
+      const between =
+        from == -1 || to == -1 ? [] : order.slice(Math.min(from, to) + 1, Math.max(from, to))
+      between.forEach((row) => knownRows.set(rowKey(row), row))
+      next = [...current, key, ...between.map(rowKey)]
     }
+  } else if (!isSelected) {
+    next = [key]
   }
 
-  if (event.shiftKey && currentSelection.value.length == 1) {
-    if (index == -1) {
-      currentSelection.value.push(dataItem)
-      const firstSelection = props.dataItems.findIndex(
-        (x) => x[props.rowId] == currentSelection.value[0]![props.rowId],
-      )
-      const secondSelection = props.dataItems.findIndex(
-        (x) => x[props.rowId] == currentSelection.value[1]![props.rowId],
-      )
-      const startIdx = Math.min(firstSelection, secondSelection)
-      const endIdx = Math.max(firstSelection, secondSelection)
-      const betweenDataItems = props.dataItems.slice(startIdx + 1, endIdx)
-      currentSelection.value = currentSelection.value.concat(betweenDataItems)
+  if (next !== current) {
+    knownRows.set(key, dataItem)
+    for (const known of knownRows.keys()) {
+      if (!next.includes(known)) knownRows.delete(known)
     }
+    selection.value = next
   }
 
-  if (!event.ctrlKey && !event.shiftKey) {
-    const index = currentSelection.value.findIndex((x) => x[props.rowId] == dataItem[props.rowId])
-    if (index == -1) {
-      currentSelection.value = [dataItem]
-    }
-  }
-
-  emits('selectedRows', currentSelection.value)
+  emits('selectedRows', rowsForKeys(next))
 }
 
-const sortList = (event: PointerEvent, field: string) => {
+const sortList = (event: MouseEvent, field: string) => {
   const col = sortState.value.find((x) => x.field == field)
-  if (col) {
-    if (col.direction === SortDirection.ascending) {
-      col.direction = SortDirection.descending
-    } else if (col.direction === SortDirection.descending) {
-      sortState.value = sortState.value.filter((x) => x.field != field)
-    }
+  let next: SortState[]
+  if (!col) {
+    next = [...sortState.value, { field, direction: SortDirection.ascending }]
+  } else if (col.direction === SortDirection.ascending) {
+    next = sortState.value.map((x) =>
+      x.field == field ? { ...x, direction: SortDirection.descending } : x,
+    )
   } else {
-    const colSort: SortState = {
-      field: field,
-      direction: SortDirection.ascending,
-    }
-    sortState.value.push(colSort)
+    next = sortState.value.filter((x) => x.field != field)
   }
-  emits('sortChange', sortState.value)
+  sortState.value = next
+  emits('sortChange', next)
 }
 
 const setFilterValue = (field: string, value: string) => {
-  const existing = filterState.value.find((f) => f.field === field)
-  if (existing) {
-    if (value === '' || value == defaultSelection) {
-      filterState.value = filterState.value.filter((f) => f.field !== field)
-    } else {
-      existing.value = value
-    }
-  } else if (value !== '') {
-    filterState.value.push({ field, value })
+  const exists = filterState.value.some((f) => f.field === field)
+  let next = filterState.value
+  // Choosing "All" or clearing the input removes the filter
+  if (value === '' || value === defaultSelection) {
+    if (exists) next = filterState.value.filter((f) => f.field !== field)
+  } else if (exists) {
+    next = filterState.value.map((f) => (f.field === field ? { ...f, value } : f))
+  } else {
+    next = [...filterState.value, { field, value }]
   }
-  emits('filterChange', filterState.value)
+
+  if (next !== filterState.value) {
+    filterState.value = next
+  }
+  emits('filterChange', next)
+
+  // A new filter result starts on the first page
+  if (selectedPage.value != 1) {
+    selectPage(1)
+  }
 }
 
 const onHeaderDragStart = (event: DragEvent, col: GridColumns) => {
@@ -487,77 +523,58 @@ const onGroupDrop = (event: DragEvent) => {
 
   const dropped: GroupState = JSON.parse(data)
   const alreadyGrouped = groupeState.value.some((g) => g.field === dropped.field)
+  const next = alreadyGrouped ? groupeState.value : [...groupeState.value, dropped]
   if (!alreadyGrouped) {
-    groupeState.value.push(dropped)
+    groupeState.value = next
   }
-  emits('groupChange', groupeState.value)
+  emits('groupChange', next)
 }
 
 const removeGroup = (field: string) => {
-  groupeState.value = groupeState.value.filter((g) => g.field !== field)
+  const next = groupeState.value.filter((g) => g.field !== field)
+  groupeState.value = next
+  emits('groupChange', next)
 }
 
-const selectPage = (pageNumber: number) => {
-  selectedPage.value = pageNumber
-  pageState.value = {
-    skip: pageSize.value * (pageNumber - 1),
-    take: pageSize.value * pageNumber,
-  }
+const pageStateFor = (pageNumber: number, size: number): PageState => ({
+  skip: size * (pageNumber - 1),
+  take: size * pageNumber,
+})
 
-  emits('pageChange', { pageState: pageState.value, pageNumber })
+const selectPage = (pageNumber: number, size = currentPageSize.value) => {
+  selectedPage.value = pageNumber
+  emits('pageChange', { pageState: pageStateFor(pageNumber, size), pageNumber })
 }
 
 const nextPage = () => {
-  const pageNumber = selectedPage.value + 1
-
-  if (pageNumber > pageCount.value) {
-    disableNextPage.value = true
-    disableLastPage.value = true
-    return
-  }
-  selectPage(pageNumber)
-  disablePrevPage.value = false
-  disableFirstPage.value = false
+  if (!isLastPage.value) selectPage(selectedPage.value + 1)
 }
 
 const previousPage = () => {
-  const pageNumber = selectedPage.value - 1
-  if (pageNumber <= 0) {
-    disablePrevPage.value = true
-    return
-  }
-  selectPage(pageNumber)
-  disableNextPage.value = false
-  disableLastPage.value = false
+  if (!isFirstPage.value) selectPage(selectedPage.value - 1)
 }
 
 const lastPage = () => {
-  if (disableLastPage.value) {
-    return
-  }
-  selectPage(pageCount.value)
-  disableNextPage.value = true
-  disableLastPage.value = true
-  disablePrevPage.value = false
-  disableFirstPage.value = false
+  if (!isLastPage.value) selectPage(pageCount.value)
 }
 
 const firstPage = () => {
-  if (disableFirstPage.value) {
-    return
-  }
-  selectPage(1)
-  disablePrevPage.value = true
-  disableFirstPage.value = true
-  disableNextPage.value = false
-  disableLastPage.value = false
+  if (!isFirstPage.value) selectPage(1)
 }
 
 const onPageChange = (event: Event) => {
-  const value = (event.target as HTMLInputElement).value
-  pageSize.value = Number(value)
-  selectPage(1)
+  const size = Number((event.target as HTMLSelectElement).value)
+  pageSizeModel.value = size
+  selectPage(1, size)
 }
+
+// Fewer pages than before (data or filters changed): move to the last page that still exists.
+// With server paging the parent owns the page, so it is left alone.
+watch(pageCount, (count) => {
+  if (!isServerPaging.value && count > 0 && selectedPage.value > count) {
+    selectPage(count)
+  }
+})
 
 onMounted(() => {
   localColumns.value = (props.columns ?? []).map((c) => ({ ...c }))
@@ -567,7 +584,8 @@ onMounted(() => {
 onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
 
 // Helpers
-const compareValues = (aVal: any, bVal: any): number => {
+// A function declaration (hoisted): the pageCount watcher can sort rows while setup still runs
+function compareValues(aVal: any, bVal: any): number {
   if (aVal instanceof Date && bVal instanceof Date) {
     return aVal.getTime() - bVal.getTime()
   }
@@ -739,7 +757,7 @@ function cellValue(row: unknown, col: GridColumns) {
         <!-- flat mode -->
         <template v-else>
           <tr
-            v-for="(row, rowIdx) in localDataItem"
+            v-for="(row, rowIdx) in pageRows"
             :key="rowIdx"
             :class="selectedRowClass(row)"
             @click="selectionChange($event, row)"
@@ -777,12 +795,12 @@ function cellValue(row: unknown, col: GridColumns) {
       <span
         class="fa-solid fa-angles-left"
         @click="firstPage"
-        :class="disableFirstPage || selectedPage == 1 ? 't-disable-change-page' : 't-change-page'"
+        :class="isFirstPage ? 't-disable-change-page' : 't-change-page'"
       ></span>
       <span
         class="fa-solid fa-angle-left"
         @click="previousPage"
-        :class="disablePrevPage || selectedPage == 1 ? 't-disable-change-page' : 't-change-page'"
+        :class="isFirstPage ? 't-disable-change-page' : 't-change-page'"
       ></span>
       <div class="t-page-number">
         <div
@@ -798,16 +816,12 @@ function cellValue(row: unknown, col: GridColumns) {
       <span
         class="fa-solid fa-angle-right"
         @click="nextPage"
-        :class="
-          disableNextPage || selectedPage == pageCount ? 't-disable-change-page' : 't-change-page'
-        "
+        :class="isLastPage ? 't-disable-change-page' : 't-change-page'"
       ></span>
       <span
         class="fa-solid fa-angles-right"
         @click="lastPage"
-        :class="
-          disableLastPage || selectedPage == pageCount ? 't-disable-change-page' : 't-change-page'
-        "
+        :class="isLastPage ? 't-disable-change-page' : 't-change-page'"
       ></span>
     </div>
     <div class="t-page-size-container">
@@ -816,11 +830,17 @@ function cellValue(row: unknown, col: GridColumns) {
         name="pageSize"
         id="pageSize"
         @change="onPageChange"
-        :value="pageSize"
+        :value="currentPageSize"
       >
-        <option v-for="size in pageSizes" :value="size.value">{{ size.text }}</option>
+        <option v-for="size in pageSizeOptions" :key="size" :value="size">{{ size }}</option>
       </select>
       <span>items per page</span>
     </div>
   </div>
 </template>
+<<<<<<< HEAD
+=======
+
+<!-- Loaded as a style block (not a script import) so it stays out of the type declarations -->
+<style src="../../assets/style.css"></style>
+>>>>>>> master
