@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { IdTextDto } from '../index.types'
 
 // Props
@@ -13,14 +13,15 @@ const p = defineProps<{
 }>()
 
 // Data
-const selectedValue = ref<IdTextDto>({ id: 0, text: 'All' })
 const open = ref(false)
+
+// The label follows the grid's filter state, so filters set through v-model:filters show here too
+const selectedText = computed(() => (p.templateProps.value ? String(p.templateProps.value) : 'All'))
 
 // Methods
 const pick = (id: number) => {
   const selected = p.templateProps.dataItemList.find((i: IdTextDto) => i.id === id)
   if (selected) {
-    selectedValue.value = selected
     p.templateProps.onChange(selected.text)
   }
   open.value = false
@@ -30,7 +31,7 @@ const pick = (id: number) => {
 <template>
   <div class="t-dropdown" @focusout="open = false" tabindex="-1">
     <button type="button" class="t-select-filter" @click="open = !open">
-      {{ selectedValue.text }} <span class="fa-solid fa-chevron-down"></span>
+      {{ selectedText }} <span class="fa-solid fa-chevron-down"></span>
     </button>
 
     <ul v-if="open" class="t-dropdown-list">

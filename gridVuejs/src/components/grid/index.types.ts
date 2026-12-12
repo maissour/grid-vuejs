@@ -28,6 +28,15 @@ export interface PageState {
     take: number;
 }
 
+export interface PageChangeEvent {
+    /** skip is the index of the page's first row; take is skip + page size. */
+    pageState: PageState;
+    pageNumber: number;
+}
+
+/** Value of a row's `rowId` field. v-model:selection holds these. */
+export type RowKey = string | number
+
 export interface GridFilterCellProps {
     field: string;
     value: string;
