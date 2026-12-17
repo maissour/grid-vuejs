@@ -1,7 +1,7 @@
 {
   "name": "gridvuejs",
   "version": "0.3.0",
-  "description": "A reusable Vue 3 data grid component with filtering, sorting, grouping, and pagination.",
+  "description": "A reusable Vue 3 data grid component with filtering, sorting, grouping, pagination and exporting.",
   "license": "MIT",
   "keywords": [
     "vue",
