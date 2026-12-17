@@ -1,10 +1,5 @@
 <script setup lang="ts">
-<<<<<<< HEAD
-import '@/assets/style.css'
-import { computed, ref, type PropType, onMounted, onBeforeUnmount, defineComponent, h } from 'vue'
-=======
 import { computed, ref, type PropType, onMounted, onBeforeUnmount, h, watch } from 'vue'
->>>>>>> master
 import {
   SortDirection,
   type DisplayItem,
@@ -927,9 +922,6 @@ function cellValue(row: unknown, col: GridColumns) {
     </div>
   </div>
 </template>
-<<<<<<< HEAD
-=======
 
 <!-- Loaded as a style block (not a script import) so it stays out of the type declarations -->
 <style src="../../assets/style.css"></style>
->>>>>>> master
