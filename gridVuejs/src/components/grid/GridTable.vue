@@ -15,6 +15,7 @@ import {
   type SortState,
 } from './index.types'
 import { formatDateDynamic, ISO_DATE } from '.'
+import type { ExportTable } from './export/table'
 import dateFilterTemplate from './templates/dateFilterTemplate.vue'
 import dropDownlistTemplate from './templates/dropDownlistTemplate.vue'
 import textFilterTemplate from './templates/textFilterTemplate.vue'
@@ -71,6 +72,26 @@ const props = defineProps({
     type: Number,
     required: false,
   },
+  // Show an "Excel" button that downloads every row (all pages) as an .xlsx file
+  excelExport: {
+    type: Boolean,
+    default: false,
+  },
+  // Show a "PDF" button that downloads every row (all pages) as a .pdf file
+  pdfExport: {
+    type: Boolean,
+    default: false,
+  },
+  // Name of the exported file, without its extension
+  exportFileName: {
+    type: String,
+    default: 'export',
+  },
+  // Rows to export instead of the grid's own: use it with server paging to fetch every row
+  exportData: {
+    type: Function as PropType<() => Record<string, any>[] | Promise<Record<string, any>[]>>,
+    required: false,
+  },
 })
 
 // Two-way bindings: v-model:sort, v-model:filters, v-model:groups, v-model:page,
@@ -99,6 +120,7 @@ const dragX = ref(0)
 const dragY = ref(0)
 const transparentImg = new Image()
 const collapsedGroups = ref<Set<string>>(new Set())
+const exporting = ref<'excel' | 'pdf' | null>(null)
 // Selected rows, kept so selectedRows can still report them once they leave dataItems
 // (for example after moving to another page with server paging).
 const knownRows = new Map<RowKey, Record<string, any>>()
@@ -563,6 +585,45 @@ const onPageChange = (event: Event) => {
   selectPage(1, size)
 }
 
+// Every row to export: all pages, with the user's filters, sort and grouping order. With server
+// paging the grid only has the current page, so exportData (when given) supplies the rows.
+const rowsToExport = async (): Promise<Record<string, any>[]> => {
+  if (props.exportData) return await props.exportData()
+  return isServerPaging.value ? props.dataItems : orderedRows.value
+}
+
+const runExport = async (format: 'excel' | 'pdf') => {
+  if (exporting.value) return
+  exporting.value = format
+  try {
+    const table: ExportTable = {
+      fileName: props.exportFileName,
+      columns: visibleColumns.value.map((col) => ({
+        field: col.field,
+        title: capitalizeTitleCol(col.title),
+        format: col.format,
+      })),
+      rows: await rowsToExport(),
+    }
+    // Loaded on first use, so grids without export don't download this code
+    if (format === 'excel') {
+      const { exportToExcel } = await import('./export/excel')
+      await exportToExcel(table)
+    } else {
+      const { exportToPdf } = await import('./export/pdf')
+      await exportToPdf(table)
+    }
+  } finally {
+    exporting.value = null
+  }
+}
+
+// Lets parents export from their own buttons: gridRef.value.exportToExcel()
+defineExpose({
+  exportToExcel: () => runExport('excel'),
+  exportToPdf: () => runExport('pdf'),
+})
+
 // Fewer pages than before (data or filters changed): move to the last page that still exists.
 // With server paging the parent owns the page, so it is left alone.
 watch(pageCount, (count) => {
@@ -612,6 +673,34 @@ function cellValue(row: unknown, col: GridColumns) {
   >
     <i :class="isDragOver ? 'fa-solid fa-circle-plus' : 'fa-regular fa-circle-xmark'"></i>
     <span>{{ draggedColTitle }}</span>
+  </div>
+  <div v-if="excelExport || pdfExport" class="t-toolbar">
+    <button
+      v-if="excelExport"
+      type="button"
+      class="t-export-button t-export-excel"
+      :disabled="exporting !== null"
+      @click="runExport('excel')"
+    >
+      <span
+        :class="exporting === 'excel' ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-file-excel'"
+        aria-hidden="true"
+      ></span>
+      Excel
+    </button>
+    <button
+      v-if="pdfExport"
+      type="button"
+      class="t-export-button t-export-pdf"
+      :disabled="exporting !== null"
+      @click="runExport('pdf')"
+    >
+      <span
+        :class="exporting === 'pdf' ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-file-pdf'"
+        aria-hidden="true"
+      ></span>
+      PDF
+    </button>
   </div>
   <div class="selectionRows">
     <span>{{ computeSelection() }}</span>

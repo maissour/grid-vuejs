@@ -292,3 +292,42 @@
   background-color: #e9ecef;
   opacity: 1;
 }
+
+/* Export toolbar (excelExport / pdfExport) */
+.t-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-bottom: 6px;
+}
+
+.t-export-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #1479c9;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1479c9;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.t-export-button:hover:not(:disabled) {
+  background: #eef5fd;
+}
+
+.t-export-button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.t-export-excel span {
+  color: #1d6f42;
+}
+
+.t-export-pdf span {
+  color: #c62828;
+}
