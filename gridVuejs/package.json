@@ -1,6 +1,6 @@
 {
   "name": "gridvuejs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A reusable Vue 3 data grid component with filtering, sorting, grouping, and pagination.",
   "license": "MIT",
   "keywords": [
@@ -27,7 +27,7 @@
       "import": "./dist/gridvuejs.js",
       "require": "./dist/gridvuejs.cjs"
     },
-    "./style.css": "./dist/gridvuejs.css"
+    "./style.css": "./dist/style.css"
   },
   "files": [
     "dist"
@@ -36,7 +36,8 @@
     "dev": "vite",
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
-    "build-only": "vite build",
+    "build-only": "vite build && npm run build-types",
+    "build-types": "vue-tsc -p tsconfig.lib.json",
     "type-check": "vue-tsc --build",
     "format": "prettier --write --experimental-cli src/",
     "prepublishOnly": "npm run build"
